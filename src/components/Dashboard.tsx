@@ -26,6 +26,7 @@ export function Dashboard({ navigate }: Props) {
   const [apkgError, setApkgError] = useState('');
   const [showImportMenu, setShowImportMenu] = useState(false);
   const [deckDoneMap, setDeckDoneMap] = useState<Record<string, boolean>>({});
+  const [frozenMap, setFrozenMap] = useState<Record<string, boolean>>({});
   const apkgInputRef = useRef<HTMLInputElement>(null);
   const [githubToken, setGithubToken] = useState(() => localStorage.getItem('wanki_github_token') ?? '');
   const [gistId, setGistId] = useState(() => localStorage.getItem('wanki_gist_id') ?? '');
@@ -60,7 +61,8 @@ export function Dashboard({ navigate }: Props) {
         const reviewCount = dueCards.filter(c => c.interval > 0).length;
         const newCount = dueCards.filter(c => c.interval === 0).length;
         const newSlots = Math.max(0, remaining - reviewCount);
-        return { id: deck.id, name: deck.name, totalCards: cards.length, dueToday: reviewCount + Math.min(newCount, newSlots), completedToday };
+        const frozen = await getSetting<boolean>(`frozen:${deck.id}`, false);
+        return { id: deck.id, name: deck.name, totalCards: cards.length, dueToday: frozen ? 0 : reviewCount + Math.min(newCount, newSlots), completedToday, frozen };
       }));
       const stats = {
         streak: streakData, reviewedToday, dailyGoal,
@@ -101,7 +103,25 @@ export function Dashboard({ navigate }: Props) {
     }
   }, []);
 
-  const allDone = decks.length > 0 && decks.every((d) => deckDoneMap[d.id]);
+  // Load frozen flags for all decks
+  useEffect(() => {
+    (async () => {
+      const entries = await Promise.all(
+        decks.map(async (d) => [d.id, await getSetting<boolean>(`frozen:${d.id}`, false)] as const),
+      );
+      setFrozenMap(Object.fromEntries(entries));
+    })();
+  }, [decks]);
+
+  const toggleFreeze = useCallback(async (deckId: string) => {
+    const next = !frozenMap[deckId];
+    setFrozenMap((prev) => ({ ...prev, [deckId]: next }));
+    await setSetting(`frozen:${deckId}`, next);
+  }, [frozenMap]);
+
+  // Frozen decks are ignored when deciding whether everything is done
+  const activeDecks = decks.filter((d) => !frozenMap[d.id]);
+  const allDone = activeDecks.length > 0 && activeDecks.every((d) => deckDoneMap[d.id]);
 
   const handleDeckDone = useCallback((deckId: string, done: boolean) => {
     setDeckDoneMap((prev) => ({ ...prev, [deckId]: done }));
@@ -403,6 +423,8 @@ export function Dashboard({ navigate }: Props) {
               key={deck.id}
               deck={deck}
               allDone={allDone}
+              frozen={!!frozenMap[deck.id]}
+              onToggleFreeze={() => toggleFreeze(deck.id)}
               onOpen={() => navigate({ type: 'deck', deckId: deck.id })}
               onStudy={() => navigate({ type: 'review', deckId: deck.id })}
               onDelete={() => removeDeck(deck.id)}
@@ -437,6 +459,8 @@ export function Dashboard({ navigate }: Props) {
 function DeckCard({
   deck,
   allDone,
+  frozen,
+  onToggleFreeze,
   onOpen,
   onStudy,
   onDelete,
@@ -445,6 +469,8 @@ function DeckCard({
 }: {
   deck: Deck;
   allDone: boolean;
+  frozen: boolean;
+  onToggleFreeze: () => void;
   onOpen: () => void;
   onStudy: () => void;
   onDelete: () => void;
@@ -453,7 +479,8 @@ function DeckCard({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [hardMode, setHardMode] = useState(false);
-  const [isDone, setIsDone] = useState(false);
+  const [rawDone, setRawDone] = useState(false);
+  const isDone = rawDone && !frozen;
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState(deck.name);
 
@@ -469,7 +496,7 @@ function DeckCard({
   };
 
   return (
-    <div className={`bg-surface-light rounded-2xl p-5 hover:bg-surface-card/60 transition-colors group shadow-sm ${isDone ? (allDone ? 'border-2 border-alldone' : 'border-2 border-success') : ''}`}>
+    <div className={`bg-surface-light rounded-2xl p-5 hover:bg-surface-card/60 transition-colors group shadow-sm ${frozen ? 'opacity-60' : ''} ${isDone ? (allDone ? 'border-2 border-alldone' : 'border-2 border-success') : ''}`}>
       <div className="flex items-center justify-between">
         <button onClick={renaming ? undefined : onOpen} className="flex-1 text-left">
           {renaming ? (
@@ -499,7 +526,7 @@ function DeckCard({
           ) : (
             <h3 className="text-lg font-semibold">{deck.name}</h3>
           )}
-          <DeckStats deckId={deck.id} onDoneChange={(done) => { setIsDone(done); onDoneChange(done); }} />
+          <DeckStats deckId={deck.id} onDoneChange={(done) => { setRawDone(done); onDoneChange(done); }} />
         </button>
         <div className="flex items-center gap-2 ml-4">
           <div className="flex flex-col items-center gap-0.5" title="Hard Mode: exact match including capitals, spaces & punctuation">
@@ -512,12 +539,18 @@ function DeckCard({
             </button>
             <span className={`text-[10px] font-semibold leading-none ${hardMode ? (isDone ? (allDone ? 'text-alldone' : 'text-success') : 'text-primary') : 'text-text-muted'}`}>Mode</span>
           </div>
+          {frozen ? (
+            <span className="bg-surface-card text-text-muted px-4 py-2 rounded-full text-sm font-medium inline-flex items-center gap-1.5">
+              ❄ Frozen
+            </span>
+          ) : (
           <button
             onClick={onStudy}
             className={`${isDone ? (allDone ? 'bg-alldone hover:bg-alldone/80' : 'bg-success hover:bg-success/80') : 'bg-primary hover:bg-primary-hover'} text-white px-4 py-2 rounded-full text-sm font-medium transition-colors shadow-sm`}
           >
             {isDone ? 'Done' : 'Study'}
           </button>
+          )}
           {confirming ? (
             <div className="relative flex items-center gap-1">
               <span className="absolute -top-4 left-0 right-0 text-center text-xs font-medium text-primary">Delete?</span>
@@ -536,6 +569,13 @@ function DeckCard({
             </div>
           ) : (
             <div className="flex gap-0.5">
+              <button
+                onClick={onToggleFreeze}
+                className={`${frozen ? 'opacity-100 text-primary' : 'opacity-0 group-hover:opacity-100 text-text-muted hover:text-primary'} p-2 transition-all`}
+                title={frozen ? 'Unfreeze deck' : 'Freeze deck (ignore it for daily progress)'}
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v20"/><path d="m4.93 7 14.14 10"/><path d="m4.93 17 14.14-10"/><path d="m9 4 3 2 3-2"/><path d="m9 20 3-2 3 2"/></svg>
+              </button>
               <button
                 onClick={() => { setRenameVal(deck.name); setRenaming(true); }}
                 className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-primary p-2 transition-all"

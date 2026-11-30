@@ -75,6 +75,13 @@ export function useCards(deckId: string) {
     await refresh();
   }, [refresh]);
 
+  const removeCards = useCallback(async (ids: string[]) => {
+    for (const id of ids) {
+      await db.deleteCard(id);
+    }
+    await refresh();
+  }, [refresh]);
+
   const resetCard = useCallback(async (id: string) => {
     const card = await db.getCard(id);
     if (card) {
@@ -127,5 +134,5 @@ export function useCards(deckId: string) {
     }
   }, [refresh]);
 
-  return { cards, dueCards, loading, addNewCard, editCard, removeCard, resetCard, resetAllCards, rateCard, completeCard, refresh };
+  return { cards, dueCards, loading, addNewCard, editCard, removeCard, removeCards, resetCard, resetAllCards, rateCard, completeCard, refresh };
 }

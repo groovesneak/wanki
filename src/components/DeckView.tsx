@@ -13,7 +13,7 @@ interface Props {
 }
 
 export function DeckView({ deckId, deckName, navigate }: Props) {
-  const { cards, dueCards, loading, addNewCard, editCard, removeCard, resetCard, resetAllCards } = useCards(deckId);
+  const { cards, dueCards, loading, addNewCard, editCard, removeCard, removeCards, resetCard, resetAllCards } = useCards(deckId);
   const [showAdd, setShowAdd] = useState(false);
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
@@ -29,6 +29,26 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
   const [searchQuery, setSearchQuery] = useState('');
   const [easeMode, setEaseMode] = useState<EaseMode>('medium');
   const [newDayHour, setNewDayHour] = useState(0);
+  const [waitForReview, setWaitForReview] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+    setConfirmBulkDelete(false);
+  };
+
+  const toggleSelected = (id: string) => {
+    setConfirmBulkDelete(false);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Load the saved daily limit (per-deck → global default → hardcoded fallback)
   useEffect(() => {
@@ -38,6 +58,7 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
       setDailyLimit(perDeck);
       const mode = await getSetting<EaseMode>(`easeMode:${deckId}`, 'medium');
       setEaseMode(mode);
+      setWaitForReview(await getSetting<boolean>(`waitForReview:${deckId}`, false));
       const hour = await getSetting<number>('newDayStartHour', 6);
       setNewDayHour(hour);
     })();
@@ -53,6 +74,16 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
   if (loading) {
     return <div className="flex items-center justify-center h-screen text-text-muted">Loading...</div>;
   }
+
+  let visibleCards = cards;
+  if (searchQuery.trim()) {
+    const q = searchQuery.toLowerCase();
+    visibleCards = visibleCards.filter((c) => c.front.toLowerCase().includes(q) || c.back.toLowerCase().includes(q));
+  }
+  if (sortAlpha) {
+    visibleCards = [...visibleCards].sort((a, b) => a.front.localeCompare(b.front));
+  }
+  const allVisibleSelected = visibleCards.length > 0 && visibleCards.every((c) => selected.has(c.id));
 
   return (
     <div className="min-h-screen p-6 max-w-2xl mx-auto">
@@ -183,6 +214,34 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
               ));
             })()}
           </div>
+          <div className="border-t border-surface-card/30 mt-4 pt-4 flex items-center justify-between gap-4">
+            <div>
+              <p className="font-medium">Cards you miss (Again / Hard)</p>
+              <p className="text-sm text-text-muted">
+                {waitForReview
+                  ? 'Wait until their timer is up - the session ends and tells you when to come back'
+                  : 'Show them again right away in the same session'}
+              </p>
+            </div>
+            <div className="flex gap-1 shrink-0">
+              {([[false, 'Repeat now'], [true, 'Wait']] as [boolean, string][]).map(([val, label]) => (
+                <button
+                  key={label}
+                  onClick={async () => {
+                    setWaitForReview(val);
+                    await setSetting(`waitForReview:${deckId}`, val);
+                  }}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                    waitForReview === val
+                      ? 'bg-primary text-white'
+                      : 'bg-surface-card text-text-muted hover:text-text'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="border-t border-surface-card/30 mt-4 pt-4 flex items-center justify-between">
             <div>
               <p className="font-medium">Reset spaced repetition</p>
@@ -278,22 +337,70 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
           >
             A→Z
           </button>
+          <button
+            onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+            className={`px-3 py-2 rounded-full text-sm font-medium transition-colors shadow-sm ${selectMode ? 'bg-primary text-white' : 'bg-surface-light border border-primary text-primary hover:bg-primary/10'}`}
+            title="Select multiple cards"
+          >
+            Select
+          </button>
         </div>
+        {selectMode && (
+          <div className="flex items-center justify-between bg-surface-light rounded-2xl shadow-sm px-4 py-2.5 mb-3">
+            <div className="flex items-center gap-3 text-sm">
+              <button
+                onClick={() => {
+                  setConfirmBulkDelete(false);
+                  setSelected(allVisibleSelected ? new Set() : new Set(visibleCards.map((c) => c.id)));
+                }}
+                className="text-primary font-medium hover:underline"
+              >
+                {allVisibleSelected ? 'Deselect all' : 'Select all'}
+              </button>
+              <span className="text-text-muted">{selected.size} selected</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {confirmBulkDelete ? (
+                <>
+                  <span className="text-xs font-medium text-danger">Delete {selected.size} card{selected.size !== 1 ? 's' : ''}?</span>
+                  <button
+                    onClick={async () => { await removeCards([...selected]); exitSelectMode(); }}
+                    className="text-danger text-xs px-3 py-1.5 rounded-full bg-danger/20 hover:bg-danger/30 font-medium transition-colors"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="text-text-muted hover:text-text text-xs px-2 py-1.5 transition-colors"
+                  >
+                    No
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => setConfirmBulkDelete(true)}
+                    disabled={selected.size === 0}
+                    className="text-danger text-xs px-3 py-1.5 rounded-full bg-danger/20 hover:bg-danger/30 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Delete{selected.size > 0 ? ` (${selected.size})` : ''}
+                  </button>
+                  <button onClick={exitSelectMode} className="text-text-muted hover:text-text text-xs px-2 py-1.5 transition-colors">
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
         <div className="space-y-2">
-          {(() => {
-            let filtered = cards;
-            if (searchQuery.trim()) {
-              const q = searchQuery.toLowerCase();
-              filtered = filtered.filter((c) => c.front.toLowerCase().includes(q) || c.back.toLowerCase().includes(q));
-            }
-            if (sortAlpha) {
-              filtered = [...filtered].sort((a, b) => a.front.localeCompare(b.front));
-            }
-            return filtered;
-          })().map((card) => (
+          {visibleCards.map((card) => (
             <CardRow
               key={card.id}
               card={card}
+              selectMode={selectMode}
+              isSelected={selected.has(card.id)}
+              onToggleSelect={() => toggleSelected(card.id)}
               deleting={deleting}
               editingId={editingId}
               editFrontVal={editFrontVal}
@@ -337,6 +444,9 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
 
 function CardRow({
   card,
+  selectMode,
+  isSelected,
+  onToggleSelect,
   deleting,
   editingId,
   editFrontVal,
@@ -358,6 +468,9 @@ function CardRow({
   onLearn,
 }: {
   card: Card;
+  selectMode: boolean;
+  isSelected: boolean;
+  onToggleSelect: () => void;
   deleting: string | null;
   editingId: string | null;
   editFrontVal: string;
@@ -415,6 +528,27 @@ function CardRow({
               Save
             </button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (selectMode) {
+    return (
+      <div
+        onClick={onToggleSelect}
+        className={`bg-surface-light rounded-2xl shadow-sm p-4 flex items-center gap-3 cursor-pointer transition-colors ${isSelected ? 'ring-2 ring-primary bg-primary/5' : 'hover:bg-surface-card/60'}`}
+      >
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={onToggleSelect}
+          onClick={(e) => e.stopPropagation()}
+          className="w-4 h-4 accent-primary shrink-0"
+        />
+        <div className="flex-1 min-w-0">
+          <p className="font-medium truncate">{card.front}</p>
+          <p className="text-sm text-text-muted truncate">{card.back}</p>
         </div>
       </div>
     );

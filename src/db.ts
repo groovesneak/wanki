@@ -83,6 +83,27 @@ export async function getDueCards(deckId: string): Promise<Card[]> {
   return cards.filter((c) => c.dueDate <= now);
 }
 
+/**
+ * Cards that are cooling down: not due yet, but coming back soon (within ~12h),
+ * i.e. not "complete" for today. Used to explain why a deck isn't truly finished.
+ */
+export async function getWaitingInfo(deckId: string): Promise<{
+  total: number;
+  waiting: number;
+  nextDueMs: number | null;
+}> {
+  const now = Date.now();
+  const HALF_DAY = 12 * 60 * 60 * 1000;
+  const cards = await getCardsByDeck(deckId);
+  const waitingCards = cards.filter(
+    (c) => !c.completed && c.dueDate > now && c.dueDate - now < HALF_DAY,
+  );
+  const nextDueMs = waitingCards.length
+    ? Math.min(...waitingCards.map((c) => c.dueDate)) - now
+    : null;
+  return { total: cards.length, waiting: waitingCards.length, nextDueMs };
+}
+
 export async function addCard(card: Card): Promise<void> {
   const db = await getDb();
   await db.put('cards', card);
@@ -205,6 +226,7 @@ export async function recordReviewAndCheckStreak(): Promise<number> {
   let totalDue = 0;
   let totalCards = 0;
   for (const deck of allDecks) {
+    if (await getSetting<boolean>(`frozen:${deck.id}`, false)) continue; // frozen decks don't count
     const due = await getDueCards(deck.id);
     const cards = await getCardsByDeck(deck.id);
     totalDue += due.length;

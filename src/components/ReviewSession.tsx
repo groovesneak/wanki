@@ -3,6 +3,7 @@ import type { Card, Rating, View, EaseMode } from '../types';
 import { useCards } from '../hooks/useCards';
 import { previewIntervals, reviewCard, isEligibleForCompletion } from '../srs';
 import { getSetting, setSetting, logDifficultWords } from '../db';
+import { WaitingNotice } from './WaitingNotice';
 
 interface Props {
   deckId: string;
@@ -357,6 +358,8 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
   const [hardMode, setHardMode] = useState(false);
   // Ease mode
   const [easeMode, setEaseMode] = useState<EaseMode>('medium');
+  // Wait mode: Again/Hard cards are NOT re-shown this session; they return once their timer is up
+  const [waitForReview, setWaitForReview] = useState(false);
   // Settings panel & percentage toggle
   const [showStudySettings, setShowStudySettings] = useState(false);
   const [showPercentage, setShowPercentage] = useState(true);
@@ -369,6 +372,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
     getSetting<boolean>(`hardMode:${deckId}`, false).then(setHardMode);
     getSetting<boolean>('showPercentage', true).then(setShowPercentage);
     getSetting<EaseMode>(`easeMode:${deckId}`, 'medium').then(setEaseMode);
+    getSetting<boolean>(`waitForReview:${deckId}`, false).then(setWaitForReview);
   }, [deckId]);
 
   const toggleHardMode = async () => {
@@ -480,10 +484,11 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
 
       if (isCompleted) {
         setCompleted((c) => c + 1);
-      } else {
+      } else if (!waitForReview) {
         // Card is coming back soon (Again = 1min, Hard = 10min) — re-add to queue
         setQueue((q) => [...q, updated]);
       }
+      // else: wait mode — card leaves this session and returns once its timer is up
     }
 
     setReviewed((r) => r + 1);
@@ -496,7 +501,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
     setCurrentIndex((i) => i + 1);
 
     setTimeout(() => inputRef.current?.focus(), 50);
-  }, [currentCard, rateCard, customDays, gradeResult, answer, hardMode, deckId]);
+  }, [currentCard, rateCard, customDays, gradeResult, answer, hardMode, deckId, waitForReview]);
 
   const handleEditSave = useCallback(async () => {
     if (!currentCard || !editFront.trim() || !editBack.trim()) return;
@@ -589,7 +594,14 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
       <div className="min-h-screen flex flex-col items-center justify-center p-6">
         <div className="text-5xl mb-4">🎉</div>
         <h2 className="text-2xl font-bold mb-2">No cards due!</h2>
-        <p className="text-text-muted mb-6">All caught up. Come back later for more reviews.</p>
+        {isPreloaded ? (
+          <p className="text-text-muted mb-6">All caught up. Come back later for more reviews.</p>
+        ) : (
+          <WaitingNotice
+            deckId={deckId}
+            fallback={<p className="text-text-muted mb-6">All caught up. Come back later for more reviews.</p>}
+          />
+        )}
         <button
           onClick={() => navigate(isPreloaded ? { type: 'difficultWords' } : { type: 'deck', deckId })}
           className="bg-surface-card hover:bg-primary/10 text-text px-5 py-2.5 rounded-full shadow-sm font-medium transition-colors"
@@ -604,7 +616,9 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-6">
         <h2 className="text-2xl font-bold mb-2">Session complete!</h2>
-        <p className="text-text-muted mb-6">You reviewed {reviewed} card{reviewed !== 1 ? 's' : ''}</p>
+        <p className="text-text-muted mb-2">You reviewed {reviewed} card{reviewed !== 1 ? 's' : ''}</p>
+        {!isPreloaded && <WaitingNotice deckId={deckId} />}
+        <div className="mb-4" />
         <div className="flex gap-3">
           <button
             onClick={() => navigate(isPreloaded ? { type: 'difficultWords' } : { type: 'deck', deckId })}
