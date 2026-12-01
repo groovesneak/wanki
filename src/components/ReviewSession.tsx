@@ -12,6 +12,16 @@ interface Props {
   preloadedCards?: Card[];
 }
 
+/** Fisher-Yates shuffle (returns a new array) */
+function shuffle<T>(items: T[]): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 /** Strip everything except letters and digits, then lowercase (easy mode) or keep as-is (hard mode) */
 function normalize(s: string, hardMode = false): string {
   if (hardMode) return s;
@@ -398,7 +408,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
         setSessionTotal(preloadedCards.length);
         setInitialized(true);
       } else if (!loading) {
-        setQueue([...dueCards]);
+        setQueue(shuffle(dueCards)); // random order; only cards that are already due are in here
         setSessionTotal(dueCards.length);
         setInitialized(true);
       }
