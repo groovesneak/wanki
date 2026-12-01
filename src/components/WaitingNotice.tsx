@@ -2,8 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { getDeckProgress, type DeckProgress } from '../waiting';
 
 /**
- * Shown when a deck has nothing due right now but some cards are still on their way back.
- * Renders `fallback` if no cards are waiting or due later today.
+ * Shown when a deck has nothing due right now but some cards are still on a short cooldown.
+ * Renders `fallback` if no cards are waiting.
  */
 export function WaitingNotice({ deckId, fallback = null }: { deckId: string; fallback?: ReactNode }) {
   const [info, setInfo] = useState<DeckProgress | null>(null);
@@ -22,10 +22,10 @@ export function WaitingNotice({ deckId, fallback = null }: { deckId: string; fal
     };
   }, [deckId]);
 
-  if (!info || (info.waiting === 0 && info.dueLater === 0)) return <>{fallback}</>;
+  if (!info || info.waiting === 0) return <>{fallback}</>;
 
-  const { total, waiting, dueLater } = info;
-  const complete = total - waiting - dueLater;
+  const { total, waiting } = info;
+  const complete = total - waiting;
   const plural = (n: number) => (n === 1 ? '' : 's');
 
   return (
@@ -38,12 +38,7 @@ export function WaitingNotice({ deckId, fallback = null }: { deckId: string; fal
           {waiting === 1 ? 'it reappears' : 'they reappear'}.
         </>
       )}
-      {dueLater > 0 && (
-        <>
-          {' '}
-          {dueLater} {waiting > 0 ? 'more ' : ''}card{plural(dueLater)} {dueLater === 1 ? 'is' : 'are'} due later today.
-        </>
-      )}{' '}
+      {' '}
       Come back soon.
     </p>
   );

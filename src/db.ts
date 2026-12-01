@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { Deck, Card } from './types';
+import { getDayBounds, isCardDue } from './srs';
 
 const DB_NAME = 'flashcards';
 const DB_VERSION = 3;
@@ -79,8 +80,10 @@ export async function getCardsByDeck(deckId: string): Promise<Card[]> {
 
 export async function getDueCards(deckId: string): Promise<Card[]> {
   const now = Date.now();
+  const hour = await getSetting<number>('newDayStartHour', 6);
+  const bounds = getDayBounds(hour, now);
   const cards = await getCardsByDeck(deckId);
-  return cards.filter((c) => c.dueDate <= now);
+  return cards.filter((c) => isCardDue(c, now, bounds));
 }
 
 export async function addCard(card: Card): Promise<void> {

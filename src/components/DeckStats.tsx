@@ -20,7 +20,6 @@ export function DeckStats({ deckId, onDoneChange }: Props) {
   const [studyCount, setStudyCount] = useState(0);
   const [completedCount, setCompletedCount] = useState(0);
   const [waitingCount, setWaitingCount] = useState(0);
-  const [dueLaterCount, setDueLaterCount] = useState(0);
   const onDoneRef = useRef(onDoneChange);
   onDoneRef.current = onDoneChange;
 
@@ -59,7 +58,6 @@ export function DeckStats({ deckId, onDoneChange }: Props) {
       setCompletedCount(completedToday.length);
       const progress = await getDeckProgress(deckId);
       setWaitingCount(progress.waiting);
-      setDueLaterCount(progress.dueLater);
       const isDone = cards.length > 0 && due === 0;
       onDoneRef.current?.(isDone);
     })();
@@ -78,17 +76,12 @@ export function DeckStats({ deckId, onDoneChange }: Props) {
           {completedCount} complete
         </span>
       )}
-      {studyCount === 0 && dueLaterCount > 0 && (
-        <span className="text-primary ml-2 font-medium">
-          {dueLaterCount} due later today
-        </span>
-      )}
       {studyCount === 0 && waitingCount > 0 && (
         <span className="text-primary ml-2 font-medium">
           {waitingCount} waiting - come back soon
         </span>
       )}
-      {studyCount === 0 && waitingCount === 0 && dueLaterCount === 0 && completedCount === 0 && total > 0 && (
+      {studyCount === 0 && waitingCount === 0 && completedCount === 0 && total > 0 && (
         <span className="text-success ml-2 font-medium">
           All caught up!
         </span>

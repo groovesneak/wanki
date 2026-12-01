@@ -2,42 +2,24 @@ import * as db from './db';
 
 export interface DeckProgress {
   total: number;
-  /** Seen today and coming back soon (e.g. rated Again/Hard) - "need a little more time". */
+  /** Studied today and coming back soon (e.g. rated Again/Hard) - "need a little more time". */
   waiting: number;
-  /** Not seen yet today, but scheduled for later today - "due later today". */
-  dueLater: number;
 }
 
 const HALF_DAY = 12 * 60 * 60 * 1000;
 
 /**
- * Splits not-yet-due cards into two kinds:
- *  - waiting:  reviewed today and returning within ~12h (a short cooldown)
- *  - dueLater: NOT reviewed today, but scheduled before the next "new day" boundary
- * Cards already due are neither - they show up as "due".
+ * Cards that are not due yet but are on a short cooldown: studied today and returning within ~12h.
+ * Cards not studied today are handled by getDueCards (they become due when the new day starts).
  */
 export async function getDeckProgress(deckId: string): Promise<DeckProgress> {
   const now = Date.now();
-  const hour = await db.getSetting<number>('newDayStartHour', 6);
-
-  // Start of the current "day" (the most recent newDayStartHour boundary) and the next one.
-  const dayStart = new Date();
-  dayStart.setHours(hour, 0, 0, 0);
-  if (dayStart.getTime() > now) dayStart.setDate(dayStart.getDate() - 1);
-  const nextBoundary = new Date(dayStart);
-  nextBoundary.setDate(nextBoundary.getDate() + 1);
-
   const cards = await db.getCardsByDeck(deckId);
+  const due = new Set((await db.getDueCards(deckId)).map((c) => c.id));
   let waiting = 0;
-  let dueLater = 0;
   for (const c of cards) {
-    if (c.completed || c.dueDate <= now) continue;
-    const reviewedToday = c.lastReviewed != null && c.lastReviewed >= dayStart.getTime();
-    if (reviewedToday) {
-      if (c.dueDate - now < HALF_DAY) waiting++;
-    } else if (c.dueDate < nextBoundary.getTime()) {
-      dueLater++;
-    }
+    if (c.completed || due.has(c.id)) continue;
+    if (c.dueDate > now && c.dueDate - now < HALF_DAY) waiting++;
   }
-  return { total: cards.length, waiting, dueLater };
+  return { total: cards.length, waiting };
 }

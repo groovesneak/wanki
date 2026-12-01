@@ -65,11 +65,34 @@ export function reviewCard(card: Card, rating: Rating, easeMode: EaseMode = 'med
   };
 }
 
+/** Start of the current "study day" (the latest newDayStartHour boundary) and of the next one. */
+export function getDayBounds(newDayStartHour: number, now = Date.now()): { dayStart: number; nextDayStart: number } {
+  const dayStart = new Date(now);
+  dayStart.setHours(newDayStartHour, 0, 0, 0);
+  if (dayStart.getTime() > now) dayStart.setDate(dayStart.getDate() - 1);
+  const next = new Date(dayStart);
+  next.setDate(next.getDate() + 1);
+  return { dayStart: dayStart.getTime(), nextDayStart: next.getTime() };
+}
+
+/**
+ * A card is due when its time has passed, OR when it hasn't been studied yet today
+ * and is scheduled before the next day starts (so yesterday's cards are ready from
+ * the new-day hour onward rather than at the exact minute they were studied).
+ * Cards already studied today keep their exact timing (so Again/Hard still wait).
+ */
+export function isCardDue(card: Card, now: number, bounds: { dayStart: number; nextDayStart: number }): boolean {
+  if (card.dueDate <= now) return true;
+  const studiedToday = card.lastReviewed != null && card.lastReviewed >= bounds.dayStart;
+  return !studiedToday && card.dueDate < bounds.nextDayStart;
+}
+
 export function getNextReviewLabel(card: Card, newDayStartHour = 0): string {
   if (card.completed) return 'Mastered';
   if (card.repetitions === 0 && card.interval === 0 && card.dueDate <= card.createdAt) return 'Not started';
   const diff = card.dueDate - Date.now();
   if (diff <= 0) return 'Now';
+  if (isCardDue(card, Date.now(), getDayBounds(newDayStartHour))) return 'Now';
   if (diff < 60 * MINUTE) return `${Math.ceil(diff / MINUTE)}m`;
   // Check if due date is before the next "new day" boundary
   const now = new Date();
