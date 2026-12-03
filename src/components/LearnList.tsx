@@ -353,42 +353,51 @@ export function LearnList() {
 
                 {/* Answer */}
                 <div className="space-y-2 min-w-0">
-                  {multi ? (
-                    <MultiInputs
-                      values={values}
-                      onChange={(v) => updateRow(card, { values: v, checked: false })}
-                      onSubmit={check}
-                      showHint={false}
-                      autoFocus={false}
-                      className={inputClass}
-                    />
-                  ) : (
-                    <input
-                      type="text"
-                      value={values[0]}
-                      placeholder="Type the answer..."
-                      onChange={(e) => updateRow(card, { values: [e.target.value], checked: false })}
-                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); check(); } }}
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                      className={inputClass}
-                    />
-                  )}
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={check}
-                      className="bg-primary hover:bg-primary-hover text-white px-3 py-1 rounded-full text-xs font-medium transition-colors"
-                    >
-                      Check
-                    </button>
+                  <div className="flex items-start gap-2">
+                    <div className="flex-1 min-w-0">
+                      {multi ? (
+                        <MultiInputs
+                          values={values}
+                          onChange={(v) => updateRow(card, { values: v, checked: false })}
+                          onSubmit={check}
+                          showHint={false}
+                          autoFocus={false}
+                          className={inputClass}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={values[0]}
+                          placeholder="Type the answer..."
+                          onChange={(e) => updateRow(card, { values: [e.target.value], checked: false })}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); check(); } }}
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          className={inputClass}
+                        />
+                      )}
+                    </div>
                     <button
                       onClick={() => updateRow(card, { revealed: !row.revealed })}
-                      className="bg-surface-light border border-primary text-primary px-3 py-1 rounded-full text-xs font-medium transition-colors hover:bg-primary/10"
+                      title={row.revealed ? 'Hide answer' : 'Reveal answer'}
+                      aria-label={row.revealed ? 'Hide answer' : 'Reveal answer'}
+                      className={`w-9 h-9 shrink-0 flex items-center justify-center rounded-lg border border-primary transition-colors ${
+                        row.revealed ? 'bg-primary text-white' : 'bg-surface-light text-primary hover:bg-primary/10'
+                      }`}
                     >
-                      {row.revealed ? 'Hide' : 'Reveal'}
+                      {row.revealed ? (
+                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+                      ) : (
+                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                      )}
+                    </button>
+                    <button
+                      onClick={check}
+                      className="h-9 px-3 shrink-0 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors"
+                    >
+                      Check
                     </button>
                   </div>
 
