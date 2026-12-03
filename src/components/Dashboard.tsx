@@ -3,7 +3,7 @@ import type { Deck, View } from '../types';
 import { useDecks } from '../hooks/useDecks';
 import { DeckStats } from './DeckStats';
 import { ImportCSV } from './ImportCSV';
-import { LearnList } from './LearnList';
+import { LearnLists } from './LearnLists';
 import { getStreak, getSetting, setSetting, getDifficultWords, addDeck, addCardsBatch, getAllDecks, getCardsByDeck, getDueCards, getReviewedToday, getReviewHistory, type StreakData } from '../db';
 import { parseApkg } from '../apkg';
 import { createNewCard } from '../srs';
@@ -435,7 +435,7 @@ export function Dashboard({ navigate }: Props) {
       </div>
 
       {mode === 'learn' ? (
-        <LearnList />
+        <LearnLists navigate={navigate} />
       ) : (
         <>
       {decks.length === 0 ? (

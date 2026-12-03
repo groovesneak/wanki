@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Card, Deck } from '../types';
+import type { Card, Deck, View } from '../types';
 import * as db from '../db';
 import { checkAnswer } from '../grading';
 import { gradeMulti, getAnswers, isMultiAnswer, splitFields, joinFields } from '../multiAnswer';
 import { MultiInputs, WrongAnswerDisplay } from './MultiAnswer';
-
-const LEARN_KEY = 'learnList';
+import { getLearnList, setLearnListCards } from '../learnLists';
 
 interface RowState {
   values: string[];
@@ -16,8 +15,9 @@ interface RowState {
 const inputClass =
   'w-full bg-surface-card rounded-lg px-3 py-2 text-text text-sm outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-text-muted/50';
 
-export function LearnList() {
+export function LearnListView({ listId, navigate }: { listId: string; navigate: (view: View) => void }) {
   const [loaded, setLoaded] = useState(false);
+  const [listName, setListName] = useState('');
   const [decks, setDecks] = useState<Deck[]>([]);
   const [cardsByDeck, setCardsByDeck] = useState<Record<string, Card[]>>({});
   const [hardModes, setHardModes] = useState<Record<string, boolean>>({});
@@ -40,18 +40,24 @@ export function LearnList() {
           hard: await db.getSetting<boolean>(`hardMode:${d.id}`, false),
         })),
       );
-      const saved = await db.getSetting<string[]>(LEARN_KEY, []);
+      const list = await getLearnList(listId);
+      if (!list) {
+        navigate({ type: 'dashboard' }); // list was deleted
+        return;
+      }
+      const saved = list.cardIds;
       const existing = new Set(entries.flatMap((e) => e.cards.map((c) => c.id)));
       const valid = saved.filter((id) => existing.has(id));
-      if (valid.length !== saved.length) await db.setSetting(LEARN_KEY, valid); // drop cards deleted from their deck
+      if (valid.length !== saved.length) await setLearnListCards(listId, valid); // drop cards deleted from their deck
 
+      setListName(list.name);
       setDecks(allDecks);
       setCardsByDeck(Object.fromEntries(entries.map((e) => [e.id, e.cards])));
       setHardModes(Object.fromEntries(entries.map((e) => [e.id, e.hard])));
       setIds(valid);
       setLoaded(true);
     })();
-  }, []);
+  }, [listId, navigate]);
 
   const cardById = useMemo(() => {
     const map = new Map<string, Card>();
@@ -64,7 +70,7 @@ export function LearnList() {
 
   const saveIds = (next: string[]) => {
     setIds(next);
-    db.setSetting(LEARN_KEY, next);
+    setLearnListCards(listId, next);
   };
 
   const addCards = (cardIds: string[]) => {
@@ -114,11 +120,22 @@ export function LearnList() {
   };
 
   if (!loaded) {
-    return <div className="text-center text-text-muted py-16">Loading...</div>;
+    return <div className="flex items-center justify-center h-screen text-text-muted">Loading...</div>;
   }
 
   return (
-    <div>
+    <div className="min-h-screen p-6 max-w-4xl mx-auto">
+      <header className="mb-6">
+        <button
+          onClick={() => navigate({ type: 'dashboard' })}
+          className="text-text-muted hover:text-text text-sm mb-3 inline-flex items-center gap-1 transition-colors"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          Back to lists
+        </button>
+        <h1 className="text-2xl font-bold">{listName}</h1>
+      </header>
+
       {/* Top bar */}
       <div className="flex items-center justify-between gap-2 mb-3">
         <p className="text-sm text-text-muted">

@@ -29,4 +29,5 @@ export type View =
   | { type: 'editCard'; deckId: string; cardId?: string }
   | { type: 'difficultWords' }
   | { type: 'difficultWordsReview'; mode: 'words' | 'cards'; cards: Card[] }
-  | { type: 'learn'; deckId: string; cardId: string };
+  | { type: 'learn'; deckId: string; cardId: string }
+  | { type: 'learnList'; listId: string };

@@ -5,6 +5,7 @@ import { DeckView } from './components/DeckView';
 import { ReviewSession } from './components/ReviewSession';
 import { DifficultWords } from './components/DifficultWords';
 import { LearnMode } from './components/LearnMode';
+import { LearnListView } from './components/LearnListView';
 import * as db from './db';
 
 function App() {
@@ -109,6 +110,8 @@ function App() {
           navigate={setView}
         />
       );
+    case 'learnList':
+      return <LearnListView key={view.listId} listId={view.listId} navigate={setView} />;
     case 'difficultWords':
       return <DifficultWords navigate={setView} />;
     case 'difficultWordsReview':
