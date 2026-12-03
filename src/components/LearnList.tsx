@@ -26,6 +26,9 @@ export function LearnList() {
   const [adding, setAdding] = useState(false);
   const [expandedDeck, setExpandedDeck] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState<'all' | 'selected' | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -78,6 +81,31 @@ export function LearnList() {
     });
   };
 
+  const removeMany = (toRemove: Set<string>) => {
+    saveIds(ids.filter((x) => !toRemove.has(x)));
+    setRows((prev) => {
+      const next = { ...prev };
+      for (const id of toRemove) delete next[id];
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+    setConfirm(null);
+  };
+
+  const toggleSelected = (id: string) => {
+    setConfirm(null);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const getRow = (card: Card): RowState =>
     rows[card.id] ?? { values: Array(getAnswers(card).length).fill(''), revealed: false, checked: false };
 
@@ -92,17 +120,97 @@ export function LearnList() {
   return (
     <div>
       {/* Top bar */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center justify-between gap-2 mb-3">
         <p className="text-sm text-text-muted">
           {listCards.length} word{listCards.length !== 1 ? 's' : ''}
         </p>
-        <button
-          onClick={() => { setAdding((a) => !a); setExpandedDeck(null); setPicked(new Set()); }}
-          className="bg-primary hover:bg-primary-hover text-white px-4 py-2 rounded-full font-medium transition-colors shadow-sm text-sm"
-        >
-          {adding ? 'Done' : '+ Add words'}
-        </button>
+        <div className="flex items-center gap-2">
+          {listCards.length > 0 && !selectMode && (
+            confirm === 'all' ? (
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-danger">Delete all {listCards.length}?</span>
+                <button
+                  onClick={() => { removeMany(new Set(ids)); setConfirm(null); }}
+                  className="text-danger text-xs px-3 py-1.5 rounded-full bg-danger/20 hover:bg-danger/30 font-medium transition-colors"
+                >
+                  Yes
+                </button>
+                <button onClick={() => setConfirm(null)} className="text-text-muted hover:text-text text-xs px-2 py-1.5 transition-colors">
+                  No
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  onClick={() => { setSelectMode(true); setAdding(false); }}
+                  className="bg-surface-light border border-primary text-primary px-3 py-2 rounded-full text-sm font-medium transition-colors shadow-sm hover:bg-primary/10"
+                >
+                  Select
+                </button>
+                <button
+                  onClick={() => setConfirm('all')}
+                  className="bg-surface-light border border-danger text-danger px-3 py-2 rounded-full text-sm font-medium transition-colors shadow-sm hover:bg-danger/10"
+                >
+                  Delete all
+                </button>
+              </>
+            )
+          )}
+          <button
+            onClick={() => { setAdding((a) => !a); setExpandedDeck(null); setPicked(new Set()); exitSelectMode(); }}
+            className="bg-primary hover:bg-primary-hover text-white px-4 py-2 rounded-full font-medium transition-colors shadow-sm text-sm"
+          >
+            {adding ? 'Done' : '+ Add words'}
+          </button>
+        </div>
       </div>
+
+      {/* Select-multiple bar */}
+      {selectMode && (
+        <div className="flex items-center justify-between bg-surface-light rounded-2xl shadow-sm px-4 py-2.5 mb-3">
+          <div className="flex items-center gap-3 text-sm">
+            <button
+              onClick={() => {
+                setConfirm(null);
+                setSelected(selected.size === listCards.length ? new Set() : new Set(listCards.map((c) => c.id)));
+              }}
+              className="text-primary font-medium hover:underline"
+            >
+              {selected.size === listCards.length && listCards.length > 0 ? 'Deselect all' : 'Select all'}
+            </button>
+            <span className="text-text-muted">{selected.size} selected</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {confirm === 'selected' ? (
+              <>
+                <span className="text-xs font-medium text-danger">Delete {selected.size} word{selected.size !== 1 ? 's' : ''}?</span>
+                <button
+                  onClick={() => { removeMany(selected); exitSelectMode(); }}
+                  className="text-danger text-xs px-3 py-1.5 rounded-full bg-danger/20 hover:bg-danger/30 font-medium transition-colors"
+                >
+                  Yes
+                </button>
+                <button onClick={() => setConfirm(null)} className="text-text-muted hover:text-text text-xs px-2 py-1.5 transition-colors">
+                  No
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => setConfirm('selected')}
+                  disabled={selected.size === 0}
+                  className="text-danger text-xs px-3 py-1.5 rounded-full bg-danger/20 hover:bg-danger/30 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Delete{selected.size > 0 ? ` (${selected.size})` : ''}
+                </button>
+                <button onClick={exitSelectMode} className="text-text-muted hover:text-text text-xs px-2 py-1.5 transition-colors">
+                  Cancel
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Add words panel */}
       {adding && (
@@ -228,10 +336,20 @@ export function LearnList() {
                 key={card.id}
                 className={`grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_2.25rem] gap-3 px-4 py-3 border-t border-surface-card/60 items-start ${
                   row.checked ? (correct ? 'bg-success/10' : 'bg-primary/5') : ''
-                }`}
+                } ${selectMode && selected.has(card.id) ? 'ring-2 ring-inset ring-primary/60' : ''}`}
               >
                 {/* Word */}
-                <p className="font-medium whitespace-pre-wrap pt-1.5">{card.front}</p>
+                <div className="flex items-start gap-2 min-w-0">
+                  {selectMode && (
+                    <input
+                      type="checkbox"
+                      checked={selected.has(card.id)}
+                      onChange={() => toggleSelected(card.id)}
+                      className="accent-primary w-4 h-4 mt-2 shrink-0"
+                    />
+                  )}
+                  <p className="font-medium whitespace-pre-wrap pt-1.5 min-w-0">{card.front}</p>
+                </div>
 
                 {/* Answer */}
                 <div className="space-y-2 min-w-0">
