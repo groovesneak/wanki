@@ -15,37 +15,36 @@ export function ImportCSV({ onClose, navigate, onDeckCreated }: Props) {
   const [rows, setRows] = useState<string[][]>([]);
   const [columnCount, setColumnCount] = useState(0);
   const [frontCol, setFrontCol] = useState(0);
-  const [backCol, setBackCol] = useState(1);
+  const [answerCols, setAnswerCols] = useState<number[]>([1]);
   const [deckName, setDeckName] = useState('');
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
   const [fileName, setFileName] = useState('');
 
   const cards = useMemo(
-    () => (rows.length > 0 ? extractCards(rows, frontCol, backCol) : []),
-    [rows, frontCol, backCol],
+    () => (rows.length > 0 ? extractCards(rows, frontCol, answerCols) : []),
+    [rows, frontCol, answerCols],
   );
 
   const preview = cards.slice(0, 10);
 
-  // Auto-detect best front/back columns (first two columns with data)
+  // Auto-detect: the first column with data is the question, every other column with data is an answer
   function autoDetectColumns(parsedRows: string[][], colCount: number) {
-    const nonEmptyCounts: number[] = Array(colCount).fill(0);
-    for (const row of parsedRows.slice(0, 20)) {
+    const hasData: boolean[] = Array(colCount).fill(false);
+    for (const row of parsedRows) {
       for (let c = 0; c < row.length; c++) {
-        if (row[c]?.trim()) nonEmptyCounts[c]++;
+        if (row[c]?.trim()) hasData[c] = true;
       }
     }
-    // Pick the two columns with most non-empty values
-    const ranked = nonEmptyCounts
-      .map((count, idx) => ({ idx, count }))
-      .sort((a, b) => b.count - a.count);
-
-    const front = ranked[0]?.idx ?? 0;
-    const back = ranked[1]?.idx ?? 1;
-    setFrontCol(Math.min(front, back));
-    setBackCol(Math.max(front, back));
+    const filled = hasData.map((h, idx) => (h ? idx : -1)).filter((idx) => idx >= 0);
+    const front = filled[0] ?? 0;
+    setFrontCol(front);
+    setAnswerCols(filled.filter((idx) => idx !== front));
   }
+
+  const toggleAnswerCol = (col: number) => {
+    setAnswerCols((prev) => (prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col].sort((a, b) => a - b)));
+  };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -84,7 +83,7 @@ export function ImportCSV({ onClose, navigate, onDeckCreated }: Props) {
       };
       await db.addDeck(deck);
 
-      const newCards = cards.map((c) => createNewCard(deck.id, c.front, c.back));
+      const newCards = cards.map((c) => createNewCard(deck.id, c.front, c.back, c.answers));
       await db.addCardsBatch(newCards);
 
       onDeckCreated();
@@ -155,7 +154,7 @@ export function ImportCSV({ onClose, navigate, onDeckCreated }: Props) {
             />
 
             {/* Column mapping */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-3">
               <div>
                 <label className="block text-xs text-text-muted mb-1">Front (question)</label>
                 <select
@@ -171,18 +170,22 @@ export function ImportCSV({ onClose, navigate, onDeckCreated }: Props) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-text-muted mb-1">Back (answer)</label>
-                <select
-                  value={backCol}
-                  onChange={(e) => setBackCol(Number(e.target.value))}
-                  className="w-full bg-surface-card rounded-lg px-3 py-2 text-text text-sm outline-none focus:ring-2 focus:ring-primary/50"
-                >
-                  {columnOptions.map((i) => (
-                    <option key={i} value={i}>
-                      Column {i + 1}: {getColumnSample(i)}
-                    </option>
+                <label className="block text-xs text-text-muted mb-1">
+                  Answer columns (tick every column that holds an answer - blank cells are skipped)
+                </label>
+                <div className="space-y-1">
+                  {columnOptions.filter((i) => i !== frontCol).map((i) => (
+                    <label key={i} className="flex items-center gap-2 bg-surface-card rounded-lg px-3 py-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={answerCols.includes(i)}
+                        onChange={() => toggleAnswerCol(i)}
+                        className="accent-primary"
+                      />
+                      <span className="truncate">Column {i + 1}: {getColumnSample(i)}</span>
+                    </label>
                   ))}
-                </select>
+                </div>
               </div>
             </div>
 
@@ -195,7 +198,12 @@ export function ImportCSV({ onClose, navigate, onDeckCreated }: Props) {
                 <div key={i} className="bg-surface-card rounded-lg px-4 py-2 flex gap-4 text-sm">
                   <span className="flex-1 truncate">{card.front}</span>
                   <span className="text-text-muted flex-shrink-0 mx-2">&rarr;</span>
-                  <span className="flex-1 truncate text-text-muted">{card.back}</span>
+                  <span className="flex-1 truncate text-text-muted">
+                    {card.answers ? card.answers.join(' | ') : card.back}
+                    {card.answers && (
+                      <span className="ml-2 text-primary text-xs font-medium">{card.answers.length} answers</span>
+                    )}
+                  </span>
                 </div>
               ))}
               {cards.length > 10 && (

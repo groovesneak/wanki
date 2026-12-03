@@ -1,6 +1,9 @@
 export interface ParsedCard {
   front: string;
+  /** Single answer, or the answers joined with ", " when there are several */
   back: string;
+  /** Set only when the row has more than one answer */
+  answers?: string[];
 }
 
 export interface ParsedCSV {
@@ -100,17 +103,25 @@ export function parseRawCSV(text: string): ParsedCSV {
   return { rows, separator: sep, columnCount: maxCols };
 }
 
+/**
+ * Build cards from parsed rows. Each answer column that is non-blank in a row becomes one answer,
+ * so a row with 1 filled answer column gives a normal card and a row with 3 gives a 3-answer card.
+ */
 export function extractCards(
   rows: string[][],
   frontCol: number,
-  backCol: number,
+  answerCols: number[],
 ): ParsedCard[] {
+  const cols = [...new Set(answerCols)].filter((c) => c !== frontCol).sort((a, b) => a - b);
   const cards: ParsedCard[] = [];
   for (const row of rows) {
     const front = (row[frontCol] || '').trim();
-    const back = (row[backCol] || '').trim();
-    if (front && back) {
-      cards.push({ front, back });
+    const answers = cols.map((c) => (row[c] || '').trim()).filter((a) => a !== '');
+    if (!front || answers.length === 0) continue;
+    if (answers.length === 1) {
+      cards.push({ front, back: answers[0] });
+    } else {
+      cards.push({ front, back: answers.join(', '), answers });
     }
   }
   return cards;

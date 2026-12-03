@@ -4,6 +4,12 @@ import { useCards } from '../hooks/useCards';
 import { previewIntervals, reviewCard, isEligibleForCompletion } from '../srs';
 import { getSetting, setSetting, logDifficultWords } from '../db';
 import { WaitingNotice } from './WaitingNotice';
+import { normalize, bestAlternative, checkAnswer, editDistance, getAccuracyPercent } from '../grading';
+import {
+  gradeMulti, isMultiAnswer, getAnswers, splitFields, joinFields, formatAnswersForEdit,
+  type AnswerPair,
+} from '../multiAnswer';
+import { MultiInputs, MultiResult, AnswerList } from './MultiAnswer';
 
 interface Props {
   deckId: string;
@@ -22,78 +28,9 @@ function shuffle<T>(items: T[]): T[] {
   return a;
 }
 
-/** Strip everything except letters and digits, then lowercase (easy mode) or keep as-is (hard mode) */
-function normalize(s: string, hardMode = false): string {
-  if (hardMode) return s;
-  return s.toLowerCase().replace(/[^a-zA-Z0-9\u00C0-\u024F]/g, '');
-}
-
-/**
- * Expand alternatives in correct answer. "deg/dere" means either "deg" or "dere".
- * Returns all possible correct answer strings.
- * E.g. "å spare deg/dere for tid" → ["å spare deg for tid", "å spare dere for tid"]
- */
-function expandAlternatives(correct: string): string[] {
-  // Find all word/word patterns (supports chaining like a/b/c)
-  const altPattern = /(\S+(?:\/\S+)+)/g;
-  const matches = correct.match(altPattern);
-  if (!matches) return [correct];
-
-  let results = [correct];
-  for (const match of matches) {
-    const options = match.split('/');
-    const expanded: string[] = [];
-    for (const result of results) {
-      for (const option of options) {
-        expanded.push(result.replace(match, option));
-      }
-    }
-    results = expanded;
-  }
-  return [...new Set(results)];
-}
-
-/** Find the best matching alternative (lowest edit distance) */
-function bestAlternative(typed: string, correct: string, hardMode = false): string {
-  const alts = expandAlternatives(correct);
-  if (alts.length === 1) return correct;
-  const nt = normalize(typed, hardMode);
-  let best = alts[0];
-  let bestDist = Infinity;
-  for (const alt of alts) {
-    const dist = editDistance(nt, normalize(alt, hardMode));
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = alt;
-    }
-  }
-  return best;
-}
-
-function checkAnswer(typed: string, correct: string, hardMode = false): boolean {
-  const alts = expandAlternatives(correct);
-  const nt = normalize(typed, hardMode);
-  return alts.some((alt) => normalize(alt, hardMode) === nt);
-}
-
 // ── Grading tiers ───────────────────────────────────────────────────
 
 type GradeTier = { label: string; bg: string; text: string };
-
-function editDistance(a: string, b: string): number {
-  const m = a.length, n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      dp[i][j] = a[i - 1] === b[j - 1]
-        ? dp[i - 1][j - 1]
-        : 1 + Math.min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1]);
-    }
-  }
-  return dp[m][n];
-}
 
 function getGradeTier(typed: string, correct: string, hardMode = false): GradeTier {
   if (checkAnswer(typed, correct, hardMode)) return { label: 'Correct!', bg: 'bg-success', text: 'text-white' };
@@ -312,16 +249,6 @@ function groupHighlighted(
 
 // ── Accuracy percentage ──────────────────────────────────────────────
 
-function getAccuracyPercent(typed: string, correct: string, hardMode = false): number {
-  if (checkAnswer(typed, correct, hardMode)) return 100;
-  const best = bestAlternative(typed, correct, hardMode);
-  const nt = normalize(typed, hardMode);
-  const nc = normalize(best, hardMode);
-  const dist = editDistance(nt, nc);
-  const maxLen = Math.max(nt.length, nc.length, 1);
-  return Math.max(0, Math.round(((maxLen - dist) / maxLen) * 100));
-}
-
 // ── Recommended rating based on accuracy ────────────────────────────
 
 function getRecommendedRating(typed: string, correct: string, hardMode = false): Rating {
@@ -334,6 +261,64 @@ function getRecommendedRating(typed: string, correct: string, hardMode = false):
   const pct = Math.round(((maxLen - dist) / maxLen) * 100);
   if (pct >= 80) return 'hard';
   return 'again';
+}
+
+// ── Grading that works for both single- and multi-answer cards ──────
+
+function multiGradeFor(card: Card, answer: string, hardMode: boolean) {
+  const answers = getAnswers(card);
+  return gradeMulti(splitFields(answer, answers.length), answers, hardMode);
+}
+
+function isAnswerCorrect(card: Card, answer: string, hardMode: boolean): boolean {
+  return isMultiAnswer(card)
+    ? multiGradeFor(card, answer, hardMode).allCorrect
+    : checkAnswer(answer, card.back, hardMode);
+}
+
+function recommendRating(card: Card, answer: string, hardMode: boolean): Rating {
+  return isMultiAnswer(card)
+    ? multiGradeFor(card, answer, hardMode).recommended
+    : getRecommendedRating(answer, card.back, hardMode);
+}
+
+function accuracyFor(card: Card, answer: string, hardMode: boolean): number {
+  return isMultiAnswer(card)
+    ? multiGradeFor(card, answer, hardMode).accuracy
+    : getAccuracyPercent(answer, card.back, hardMode);
+}
+
+/** Display for one wrong/blank field of a multi-answer card: highlighted answer + coloured diff of what was typed */
+function renderWrongPair(pair: AnswerPair, hardMode: boolean) {
+  const diff = dualDiff(pair.typed, pair.expected, hardMode);
+  const best = bestAlternative(pair.typed, pair.expected, hardMode);
+  const highlighted = highlightCorrectAnswer(best, diff.correctErrors, hardMode);
+  const typedGroups: { text: string; color: CharColor }[] = [];
+  for (const c of diff.typedChars) {
+    const last = typedGroups[typedGroups.length - 1];
+    if (last && last.color === c.color) last.text += c.char;
+    else typedGroups.push({ text: c.char, color: c.color });
+  }
+  return (
+    <>
+      <p className="text-xl text-center leading-relaxed whitespace-pre-wrap">
+        {groupHighlighted(highlighted).map((g, i) =>
+          g.highlight ? (
+            <span key={i} className="bg-surface-light border border-primary text-primary rounded px-1 py-0.5 mx-[1px]">{g.text}</span>
+          ) : (
+            <span key={i}>{g.text}</span>
+          ),
+        )}
+      </p>
+      {pair.typed.trim() !== '' && (
+        <p className="text-lg text-center leading-relaxed whitespace-pre-wrap">
+          {typedGroups.map((g, i) => (
+            <span key={i} className={g.color === 'correct' ? 'text-success' : 'bg-primary text-white rounded px-1 py-0.5 mx-[1px]'}>{g.text}</span>
+          ))}
+        </p>
+      )}
+    </>
+  );
 }
 
 // ── Component ───────────────────────────────────────────────────────
@@ -416,12 +401,13 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
   }, [loading, dueCards, initialized, isPreloaded, preloadedCards]);
 
   const currentCard = queue[currentIndex];
+  const multiCard = !!currentCard && isMultiAnswer(currentCard);
   const totalCards = queue.length;
   const done = initialized && currentIndex >= totalCards;
 
   const handleReveal = useCallback(() => {
     if (flipped) return;
-    const isCorrect = checkAnswer(answer, currentCard.back, hardMode);
+    const isCorrect = isAnswerCorrect(currentCard, answer, hardMode);
     setGradeResult(isCorrect ? 'correct' : 'incorrect');
     setFlipped(true);
     // Set default custom days from the Easy preview
@@ -467,22 +453,32 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
       // Log difficult words for any non-perfect answer
       if (gradeResult && gradeResult !== 'correct' && answer) {
         try {
-          const diff = dualDiff(answer, currentCard.back, hardMode);
-          const bestAltForLog = bestAlternative(answer, currentCard.back, hardMode);
-          const highlighted = highlightCorrectAnswer(bestAltForLog, diff.correctErrors, hardMode);
-          const missedWords = extractHighlightedWords(highlighted);
-          if (missedWords.length > 0) {
-            const now = Date.now();
-            await logDifficultWords(missedWords.map((word) => ({
-              word,
-              typed: answer,
-              cardId: currentCard.id,
-              deckId,
-              cardFront: currentCard.front,
-              cardBack: currentCard.back,
-              timestamp: now,
-            })));
+          // Single-answer card: one typed/correct pair. Multi-answer card: one pair per wrong field.
+          const targets = isMultiAnswer(currentCard)
+            ? multiGradeFor(currentCard, answer, hardMode).pairs
+                .filter((p) => !p.correct && p.typed.trim() !== '')
+                .map((p) => ({ typed: p.typed, correct: p.expected }))
+            : [{ typed: answer, correct: currentCard.back }];
+
+          const now = Date.now();
+          const entries: Parameters<typeof logDifficultWords>[0] = [];
+          for (const t of targets) {
+            const diff = dualDiff(t.typed, t.correct, hardMode);
+            const bestAltForLog = bestAlternative(t.typed, t.correct, hardMode);
+            const highlighted = highlightCorrectAnswer(bestAltForLog, diff.correctErrors, hardMode);
+            for (const word of extractHighlightedWords(highlighted)) {
+              entries.push({
+                word,
+                typed: t.typed,
+                cardId: currentCard.id,
+                deckId,
+                cardFront: currentCard.front,
+                cardBack: currentCard.back,
+                timestamp: now,
+              });
+            }
           }
+          if (entries.length > 0) await logDifficultWords(entries);
         } catch {
           // Don't block the review flow if logging fails
         }
@@ -515,10 +511,12 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
 
   const handleEditSave = useCallback(async () => {
     if (!currentCard || !editFront.trim() || !editBack.trim()) return;
-    await editCard(currentCard.id, editFront.trim(), editBack.trim());
+    const saved = await editCard(currentCard.id, editFront.trim(), editBack.trim());
     // Update the card in the local queue
     setQueue((q) => q.map((c) =>
-      c.id === currentCard.id ? { ...c, front: editFront.trim(), back: editBack.trim() } : c
+      c.id === currentCard.id
+        ? { ...c, front: saved?.front ?? editFront.trim(), back: saved?.back ?? editBack.trim(), answers: saved?.answers }
+        : c
     ));
     setEditing(false);
   }, [currentCard, editFront, editBack, editCard]);
@@ -540,7 +538,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
   const startEdit = useCallback(() => {
     if (!currentCard) return;
     setEditFront(currentCard.front);
-    setEditBack(currentCard.back);
+    setEditBack(formatAnswersForEdit(currentCard));
     setEditing(true);
     setConfirmDelete(false);
   }, [currentCard]);
@@ -560,7 +558,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
         }
         if (e.key === 'Enter') {
           e.preventDefault();
-          const rec = getRecommendedRating(answer, currentCard.back, hardMode);
+          const rec = recommendRating(currentCard, answer, hardMode);
           handleRate(rec);
           return;
         }
@@ -726,7 +724,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
             <textarea
               value={editBack}
               onChange={(e) => setEditBack(e.target.value)}
-              placeholder="Back..."
+              placeholder="Back... use | between several answers"
               className="w-full bg-surface-card rounded-lg px-4 py-3 text-text outline-none focus:ring-2 focus:ring-primary/50 resize-none"
               rows={2}
             />
@@ -758,7 +756,8 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
                 {/* Question at top of revealed card */}
                 <p className="text-sm text-text-muted text-center mb-4 pb-3 border-b border-surface-card w-full">{currentCard.front}</p>
                 {/* Peek mode — show answer + practice input */}
-                {peeked && !gradeResult && (() => {
+                {peeked && !gradeResult && multiCard && <AnswerList answers={getAnswers(currentCard)} />}
+                {peeked && !gradeResult && !multiCard && (() => {
                   const practiceBest = bestAlternative(practiceAnswer, currentCard.back, hardMode);
                   const practiceDiff = practiceResult && practiceResult !== 'correct'
                     ? dualDiff(practiceAnswer, currentCard.back, hardMode) : null;
@@ -840,7 +839,13 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
                     </div>
                   );
                 })()}
-                {gradeResult && (() => {
+                {gradeResult && multiCard && (
+                  <MultiResult
+                    grade={multiGradeFor(currentCard, answer, hardMode)}
+                    renderWrong={(pair) => renderWrongPair(pair, hardMode)}
+                  />
+                )}
+                {gradeResult && !multiCard && (() => {
                   const tier = getGradeTier(answer, currentCard.back, hardMode);
                   const isExact = gradeResult === 'correct';
                   const bestAlt = bestAlternative(answer, currentCard.back, hardMode);
@@ -960,7 +965,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
 
         {/* Accuracy bar — hidden when peeking */}
         {flipped && !editing && !peeked && showPercentage && (() => {
-          const pct = getAccuracyPercent(answer, currentCard.back, hardMode);
+          const pct = accuracyFor(currentCard, answer, hardMode);
           const barColor = pct === 100 ? 'bg-success' : pct >= 70 ? 'bg-white border-2 border-primary' : 'bg-primary';
           const textColor = pct === 100 ? 'text-success' : 'text-primary';
           return (
@@ -979,24 +984,32 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
         {/* Answer input */}
         {!flipped && !editing && (
           <div className="w-full max-w-lg">
-            <textarea
-              ref={inputRef}
-              placeholder="Type your answer..."
-              value={answer}
-              onChange={(e) => { setAnswer(e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleReveal();
-                }
-              }}
-              rows={1}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              className="w-full bg-surface-light rounded-2xl px-5 py-3.5 text-text text-center text-lg outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-text-muted/50 shadow-sm resize-none overflow-hidden"
-            />
+            {multiCard ? (
+              <MultiInputs
+                values={splitFields(answer, getAnswers(currentCard).length)}
+                onChange={(values) => setAnswer(joinFields(values))}
+                onSubmit={handleReveal}
+              />
+            ) : (
+              <textarea
+                ref={inputRef}
+                placeholder="Type your answer..."
+                value={answer}
+                onChange={(e) => { setAnswer(e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleReveal();
+                  }
+                }}
+                rows={1}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                className="w-full bg-surface-light rounded-2xl px-5 py-3.5 text-text text-center text-lg outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-text-muted/50 shadow-sm resize-none overflow-hidden"
+              />
+            )}
             <div className="flex justify-center gap-2 mt-3">
               <button
                 onClick={handlePeek}
@@ -1018,7 +1031,7 @@ export function ReviewSession({ deckId, deckName, navigate, preloadedCards }: Pr
       {/* Rating buttons — hidden when peeking */}
       {flipped && !editing && !peeked && (() => {
         const intervals = previewIntervals(currentCard, easeMode);
-        const recommended = getRecommendedRating(answer, currentCard.back, hardMode);
+        const recommended = recommendRating(currentCard, answer, hardMode);
         const canComplete = !isPreloaded && isEligibleForCompletion(currentCard, easeMode);
         return (
           <div className="mt-8 mb-4">

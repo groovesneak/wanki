@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { Card, View } from '../types';
 import { getCard, getSetting } from '../db';
+import { gradeMulti, isMultiAnswer, getAnswers, splitFields, joinFields } from '../multiAnswer';
+import { MultiInputs, MultiResult, AnswerList } from './MultiAnswer';
 
 interface Props {
   deckId: string;
@@ -213,10 +215,15 @@ export function LearnMode({ deckId, cardId, navigate }: Props) {
     })();
   }, [cardId, deckId]);
 
+  const multi = !!card && isMultiAnswer(card);
+  const hasInput = multi && card
+    ? splitFields(answer, getAnswers(card).length).some((v) => v.trim() !== '')
+    : answer.trim() !== '';
+
   const handleCheck = useCallback(() => {
-    if (!answer.trim()) return;
+    if (!hasInput) return;
     setChecked(true);
-  }, [answer]);
+  }, [hasInput]);
 
   const handleReset = useCallback(() => {
     setAnswer('');
@@ -242,12 +249,15 @@ export function LearnMode({ deckId, cardId, navigate }: Props) {
     );
   }
 
-  const isCorrect = checked ? checkAnswer(answer, card.back, hardMode) : false;
-  const diff = checked && !isCorrect ? dualDiff(answer, card.back, hardMode) : null;
+  const multiGrade = checked && multi
+    ? gradeMulti(splitFields(answer, getAnswers(card).length), getAnswers(card), hardMode)
+    : null;
+  const isCorrect = multiGrade ? multiGrade.allCorrect : checked ? checkAnswer(answer, card.back, hardMode) : false;
+  const diff = checked && !multi && !isCorrect ? dualDiff(answer, card.back, hardMode) : null;
   const bestAlt = checked ? bestAlternative(answer, card.back, hardMode) : card.back;
   const highlighted = diff ? highlightCorrectAnswer(bestAlt, diff.correctErrors, hardMode) : null;
-  const tier = checked ? getGradeTier(answer, card.back, hardMode) : null;
-  const pct = checked ? getAccuracyPercent(answer, card.back, hardMode) : 0;
+  const tier = checked && !multi ? getGradeTier(answer, card.back, hardMode) : null;
+  const pct = multiGrade ? multiGrade.accuracy : checked ? getAccuracyPercent(answer, card.back, hardMode) : 0;
 
   return (
     <div className="min-h-screen flex flex-col p-6 max-w-2xl mx-auto">
@@ -274,13 +284,19 @@ export function LearnMode({ deckId, cardId, navigate }: Props) {
 
           {/* Answer section */}
           {showAnswer && !checked && (
-            <p className="text-xl text-center leading-relaxed whitespace-pre-wrap text-text-muted mb-6">{card.back}</p>
+            multi ? (
+              <div className="text-text-muted mb-6"><AnswerList answers={getAnswers(card)} /></div>
+            ) : (
+              <p className="text-xl text-center leading-relaxed whitespace-pre-wrap text-text-muted mb-6">{card.back}</p>
+            )
           )}
 
           {/* Checked result — show highlighted answer */}
           {checked && (
             <div className="flex flex-col items-center gap-3 mb-6">
-              {isCorrect ? (
+              {multiGrade ? (
+                <MultiResult grade={multiGrade} />
+              ) : isCorrect ? (
                 <p className="text-xl text-center leading-relaxed whitespace-pre-wrap text-success">{answer}</p>
               ) : (
                 <>
@@ -339,25 +355,34 @@ export function LearnMode({ deckId, cardId, navigate }: Props) {
 
           {/* Text input */}
           {!checked && (
-            <textarea
-              ref={textareaRef}
-              autoFocus
-              placeholder="Type the answer..."
-              value={answer}
-              onChange={(e) => { setAnswer(e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleCheck();
-                }
-              }}
-              rows={1}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              className="w-full bg-surface-card rounded-xl px-4 py-3 text-text text-center text-lg outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-text-muted/50 resize-none overflow-hidden"
-            />
+            multi ? (
+              <MultiInputs
+                values={splitFields(answer, getAnswers(card).length)}
+                onChange={(values) => setAnswer(joinFields(values))}
+                onSubmit={handleCheck}
+                className="w-full bg-surface-card rounded-xl px-4 py-3 text-text text-center text-lg outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-text-muted/50"
+              />
+            ) : (
+              <textarea
+                ref={textareaRef}
+                autoFocus
+                placeholder="Type the answer..."
+                value={answer}
+                onChange={(e) => { setAnswer(e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleCheck();
+                  }
+                }}
+                rows={1}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                className="w-full bg-surface-card rounded-xl px-4 py-3 text-text text-center text-lg outline-none focus:ring-2 focus:ring-primary/50 placeholder:text-text-muted/50 resize-none overflow-hidden"
+              />
+            )
           )}
         </div>
 
@@ -373,7 +398,7 @@ export function LearnMode({ deckId, cardId, navigate }: Props) {
               </button>
               <button
                 onClick={handleCheck}
-                disabled={!answer.trim()}
+                disabled={!hasInput}
                 className="bg-primary hover:bg-primary-hover disabled:opacity-50 text-white px-5 py-2 rounded-full text-sm font-medium transition-colors shadow-sm"
               >
                 Check

@@ -3,6 +3,7 @@ import type { Card, View, EaseMode } from '../types';
 import { useCards } from '../hooks/useCards';
 import { getNextReviewLabel } from '../srs';
 import { getSetting, setSetting } from '../db';
+import { formatAnswersForEdit } from '../multiAnswer';
 
 const FALLBACK_NEW_CARDS_PER_DAY = 30;
 
@@ -286,7 +287,7 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
             rows={2}
           />
           <textarea
-            placeholder="Back (answer)..."
+            placeholder="Back (answer)... use | between several answers"
             value={back}
             onChange={(e) => setBack(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && e.metaKey) handleAdd(); }}
@@ -408,7 +409,7 @@ export function DeckView({ deckId, deckName, navigate }: Props) {
               onStartEdit={() => {
                 setEditingId(card.id);
                 setEditFrontVal(card.front);
-                setEditBackVal(card.back);
+                setEditBackVal(formatAnswersForEdit(card));
               }}
               onCancelEdit={() => setEditingId(null)}
               onSaveEdit={async () => {
@@ -509,7 +510,7 @@ function CardRow({
           onChange={(e) => onEditBackChange(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') onSaveEdit(); if (e.key === 'Escape') onCancelEdit(); }}
           className="w-full bg-surface-card rounded-lg px-3 py-2 text-text text-sm outline-none focus:ring-2 focus:ring-primary/50"
-          placeholder="Back..."
+          placeholder="Back... use | between several answers"
         />
         <div className="flex gap-2 justify-between">
           <button

@@ -8,7 +8,8 @@ export interface Card {
   id: string;
   deckId: string;
   front: string;
-  back: string;
+  back: string;          // for multi-answer cards: the answers joined with ", " (display/search only)
+  answers?: string[];    // set only when a card has several answers; each gets its own input
   interval: number;      // days until next review
   repetitions: number;   // consecutive correct reviews
   easeFactor: number;    // starts at 2.5

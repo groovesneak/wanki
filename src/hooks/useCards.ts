@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Card, Rating, EaseMode } from '../types';
 import * as db from '../db';
 import { reviewCard, createNewCard } from '../srs';
+import { parseAnswerInput } from '../multiAnswer';
 
 const FALLBACK_NEW_CARDS_PER_DAY = 30;
 
@@ -56,18 +57,26 @@ export function useCards(deckId: string) {
   }, [refresh]);
 
   const addNewCard = useCallback(async (front: string, back: string) => {
-    const card = createNewCard(deckId, front, back);
+    // "red | yellow | green" creates a card with three answers
+    const parts = parseAnswerInput(back);
+    const multi = parts.length > 1;
+    const card = createNewCard(deckId, front, multi ? parts.join(', ') : back, multi ? parts : undefined);
     await db.addCard(card);
     await refresh();
     return card;
   }, [deckId, refresh]);
 
-  const editCard = useCallback(async (id: string, front: string, back: string) => {
+  const editCard = useCallback(async (id: string, front: string, back: string): Promise<Card | undefined> => {
     const card = await db.getCard(id);
-    if (card) {
-      await db.updateCard({ ...card, front, back });
-      await refresh();
-    }
+    if (!card) return undefined;
+    const parts = parseAnswerInput(back);
+    const multi = parts.length > 1;
+    const updated: Card = { ...card, front, back: multi ? parts.join(', ') : back };
+    if (multi) updated.answers = parts;
+    else delete updated.answers;
+    await db.updateCard(updated);
+    await refresh();
+    return updated;
   }, [refresh]);
 
   const removeCard = useCallback(async (id: string) => {

@@ -145,13 +145,14 @@ function formatDuration(ms: number): string {
   return years === 1 ? '1 yr' : `${years} yr`;
 }
 
-export function createNewCard(deckId: string, front: string, back: string): Card {
+export function createNewCard(deckId: string, front: string, back: string, answers?: string[]): Card {
   const now = Date.now();
   return {
     id: crypto.randomUUID(),
     deckId,
     front,
     back,
+    ...(answers && answers.length > 1 ? { answers } : {}),
     interval: 0,
     repetitions: 0,
     easeFactor: 2.5,
